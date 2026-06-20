@@ -1,0 +1,182 @@
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model Clinic {
+  id              String             @id @default(uuid())
+  name            String
+  slug            String             @unique
+  address         String?
+  phone           String?
+  logoUrl         String?
+  primaryColor    String             @default("#3b82f6") // Tailwind blue-500
+  users           User[]
+  patients        Patient[]
+  appointments    Appointment[]
+  forms           Form[]
+  auditLogs       AuditLog[]
+  automationRules AutomationRule[]
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+}
+
+model User {
+  id           String     @id @default(uuid())
+  email        String     @unique
+  passwordHash String
+  name         String
+  role         String     // "ADMIN", "DOCTOR", "STAFF"
+  clinicId     String
+  clinic       Clinic     @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  auditLogs    AuditLog[]
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+}
+
+model Patient {
+  id           String        @id @default(uuid())
+  firstName    String
+  lastName     String
+  email        String
+  phone        String
+  dob          String        // YYYY-MM-DD
+  address      String?
+  gender       String?       // "Male", "Female", "Other"
+  language     String        @default("en") // "en", "es"
+  clinicId     String
+  clinic       Clinic        @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  appointments Appointment[]
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+}
+
+model Appointment {
+  id             String           @id @default(uuid())
+  dateTime       DateTime
+  reason         String
+  status         String           @default("SCHEDULED") // "SCHEDULED", "IN_PROGRESS", "COMPLETED", "CANCELLED"
+  intakeStatus   String           @default("NOT_STARTED") // "NOT_STARTED", "IN_PROGRESS", "COMPLETED", "PENDING_REVIEW"
+  token          String           @unique // secure single-use URL token
+  patientId      String
+  patient        Patient          @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  clinicId       String
+  clinic         Clinic           @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  formResponses  FormResponse[]
+  insurance      Insurance?
+  documents      Document[]
+  consents       Consent[]
+  aiSummary      String?          // Store JSON/Text of the AI Summary once generated
+  readinessScore Int              @default(0)
+  riskFlags      String?          // JSON array of risk alerts
+  recQuestions   String?          // JSON array of doctor questions
+  prepChecklist  String?          // JSON array of clinical preparations
+  feedback       PatientFeedback?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+}
+
+model Form {
+  id          String      @id @default(uuid())
+  clinicId    String
+  clinic      Clinic      @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  isDefault   Boolean     @default(false)
+  fields      FormField[]
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+}
+
+model FormField {
+  id            String         @id @default(uuid())
+  formId        String
+  form          Form           @relation(fields: [formId], references: [id], onDelete: Cascade)
+  label         String
+  type          String         // "TEXT", "TEXTAREA", "DROPDOWN", "CHECKBOX", "FILE", "SIGNATURE"
+  isRequired    Boolean        @default(false)
+  options       String?        // Comma-separated list for dropdowns
+  order         Int            @default(0)
+  formResponses FormResponse[]
+}
+
+model FormResponse {
+  id            String      @id @default(uuid())
+  appointmentId String
+  appointment   Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  fieldId       String
+  field         FormField   @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+  value         String      // Text value of response, or file URL, or signature Base64
+  createdAt     DateTime    @default(now())
+}
+
+model Insurance {
+  id            String      @id @default(uuid())
+  appointmentId String      @unique
+  appointment   Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  provider      String
+  memberId      String
+  groupNumber   String?
+  status        String      @default("PENDING") // "PENDING", "VERIFIED", "REJECTED"
+  cardFrontUrl  String?     // Base64 or local upload path
+  cardBackUrl   String?
+  createdAt     DateTime    @default(now())
+}
+
+model Document {
+  id            String      @id @default(uuid())
+  appointmentId String
+  appointment   Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  name          String
+  url           String      // Base64 or local upload path
+  category      String      // "ID", "INSURANCE_CARD", "MEDICAL_RECORD", "OTHER"
+  uploadedAt    DateTime    @default(now())
+}
+
+model Consent {
+  id            String      @id @default(uuid())
+  appointmentId String
+  appointment   Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  title         String
+  agreed        Boolean
+  signatureData String?     // Base64 signature image
+  signedAt      DateTime    @default(now())
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  clinicId  String
+  clinic    Clinic   @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  userEmail String?
+  action    String
+  details   String
+  timestamp DateTime @default(now())
+}
+
+model AutomationRule {
+  id           String   @id @default(uuid())
+  clinicId     String
+  clinic       Clinic   @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  trigger      String   // "APPOINTMENT_CREATED", "INTAKE_COMPLETED", "REMINDER_24H"
+  actionType   String   // "SEND_EMAIL", "SEND_SMS", "NOTIFY_STAFF"
+  templateText String
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+}
+
+model PatientFeedback {
+  id            String      @id @default(uuid())
+  appointmentId String      @unique
+  appointment   Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  rating        Int         // Overall 1-5
+  easeOfUse     Int         // 1-5
+  clarity       Int         // 1-5
+  comments      String?
+  createdAt     DateTime    @default(now())
+}
